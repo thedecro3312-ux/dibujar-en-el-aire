@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Dibujar en el aire</title>
+<style>
+  :root{
+    --panel:rgba(10,16,30,.72);
+    --line:rgba(140,200,255,.28);
+    --text:#eaf4ff;
+    --dim:#a9c4e2;
+    --ok:#2fe07a;
+    --warn:#ffb02e;
+    --safe-b:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#070b18;color:var(--text);
+    font-family:system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  button{font-family:inherit;cursor:pointer}
+
+  /* ---------- Escenario ---------- */
+  #stage{position:fixed;inset:0;touch-action:none;overflow:hidden}
+  #fallbackBg{position:absolute;inset:-20%;
+    background:
+      radial-gradient(60% 50% at 20% 25%, rgba(255,46,136,.35), transparent 70%),
+      radial-gradient(55% 45% at 82% 20%, rgba(34,211,238,.32), transparent 70%),
+      radial-gradient(65% 55% at 55% 88%, rgba(168,85,247,.34), transparent 70%),
+      linear-gradient(160deg,#0a1030,#101a3d 45%,#1b0f33);
+    animation:drift 26s ease-in-out infinite alternate}
+  @keyframes drift{from{transform:translate(-2%,-1%) scale(1)}to{transform:translate(2%,2%) scale(1.06)}}
+  @media (prefers-reduced-motion:reduce){#fallbackBg{animation:none}}
+  #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+  #video.on{display:block}
+  #drawCanvas,#fxCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .45s}
+  #flash.go{opacity:.85;transition:opacity .03s}
+
+  /* ---------- Barra superior ---------- */
+  #topBar{position:absolute;z-index:30;top:calc(env(safe-area-inset-top,0px) + 10px);
+    left:calc(env(safe-area-inset-left,0px) + 10px);right:calc(env(safe-area-inset-right,0px) + 10px);
+    display:flex;align-items:center;gap:8px;pointer-events:none}
+  #topBar>*{pointer-events:auto}
+  #handStatus{display:inline-flex;align-items:center;gap:7px;font-size:.86rem;font-weight:600;
+    background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:7px 13px;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);min-height:36px}
+  #handStatus .sdot{width:9px;height:9px;border-radius:50%;background:#8aa3c0;flex:none}
+  #handStatus.ok .sdot{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  #handStatus.warn .sdot{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+  .spacer{flex:1}
+  .pill-btn{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:8px 14px;
+    background:var(--panel);border:1px solid var(--line);border-radius:99px;color:var(--text);
+    font-size:.88rem;font-weight:600;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .pill-btn:active{transform:scale(.96)}
+  .pill-btn svg{flex:none}
+  #fsBtn .fs-short{display:none}
+  #camBtn.off{opacity:.55}
+
+  #hint{position:absolute;z-index:25;top:calc(env(safe-area-inset-top,0px) + 62px);left:50%;
+    transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);
+    border-radius:99px;padding:8px 18px;font-size:1rem;font-weight:700;white-space:nowrap;
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    transition:opacity .6s;pointer-events:none}
+  #hint.hide{opacity:0}
+
+  /* ---------- Dock de herramientas ---------- */
+  #dock{position:absolute;z-index:30;left:50%;transform:translateX(-50%);
+    bottom:calc(var(--safe-b) + 10px);width:max-content;max-width:calc(100vw - 16px);
+    display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 10px;
+    background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:9px 12px;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .group{display:flex;align-items:center;gap:5px}
+  .divider{width:1px;height:34px;background:var(--line);flex:none}
+  .swatch{width:40px;height:40px;border-radius:50%;border:3px solid transparent;padding:0;
+    position:relative;flex:none;transition:transform .12s;background:transparent}
+  .swatch::after{content:"";position:absolute;inset:4px;border-radius:50%;
+    background:var(--c);box-shadow:0 0 12px var(--c),inset 0 -3px 6px rgba(0,0,0,.25),inset 0 3px 5px rgba(255,255,255,.45)}
+  .swatch.sel{border-color:#fff;transform:scale(1.14)}
+  .tool{width:44px;height:44px;border-radius:14px;border:1px solid transparent;background:rgba(255,255,255,.06);
+    color:var(--text);display:flex;align-items:center;justify-content:center;flex:none;transition:transform .12s}
+  .tool:active{transform:scale(.93)}
+  .tool.sel{border-color:#fff;background:rgba(255,255,255,.16)}
+  .tool:disabled{opacity:.35}
+  .size-dot{border-radius:50%;background:currentColor}
+  #clearBtn.confirm{background:#c81e3a;border-color:#ff8fa5;width:auto;padding:0 14px;
+    font-size:.9rem;font-weight:700}
+  #saveBtn{width:auto;padding:0 16px;gap:8px;font-size:.95rem;font-weight:700;
+    background:linear-gradient(90deg,#ff2e88,#a855f7);border:none;color:#fff;
+    box-shadow:0 6px 20px rgba(255,46,136,.4)}
+
+  /* ---------- Pantalla de inicio ---------- */
+  #startOverlay{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
+    padding:18px;background:radial-gradient(80% 70% at 50% 40%,rgba(10,16,40,.25),rgba(5,8,20,.72))}
+  #startOverlay.hide{display:none}
+  .start-card{width:min(520px,100%);background:rgba(10,16,34,.88);border:1px solid var(--line);
+    border-radius:26px;padding:26px 26px 22px;text-align:center;
+    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    box-shadow:0 24px 60px rgba(0,0,0,.55)}
+  .start-card h1{font-size:2rem;line-height:1.12;font-weight:800;
+    background:linear-gradient(90deg,#ff2e88,#ffd23f 45%,#22d3ee);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .start-card p{font-size:1.05rem;line-height:1.5;color:#d7e7fa;margin:14px 0 4px}
+  .pinch-demo{display:flex;justify-content:center;margin:12px 0 2px}
+  .btn-main{display:block;width:100%;margin-top:18px;padding:16px 18px;border:none;border-radius:16px;
+    font-size:1.15rem;font-weight:800;color:#fff;
+    background:linear-gradient(90deg,#ff2e88,#a855f7);box-shadow:0 10px 30px rgba(255,46,136,.4)}
+  .btn-main:active{transform:scale(.98)}
+  .btn-ghost{display:block;width:100%;margin-top:10px;padding:13px 18px;border-radius:16px;
+    font-size:1rem;font-weight:700;color:var(--text);background:transparent;border:1px solid var(--line)}
+  .btn-ghost:active{transform:scale(.98)}
+  .start-note{margin-top:14px;font-size:.85rem;color:var(--dim);line-height:1.45}
+
+  #toast{position:absolute;z-index:45;left:50%;bottom:calc(var(--safe-b) + 118px);
+    transform:translateX(-50%) translateY(8px);max-width:calc(100vw - 32px);text-align:center;
+    background:rgba(8,13,28,.92);border:1px solid var(--line);border-radius:14px;
+    padding:10px 16px;font-size:.95rem;font-weight:600;opacity:0;pointer-events:none;
+    transition:opacity .3s,transform .3s}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  @media (max-width:560px){
+    .swatch{width:37px;height:37px}
+    .tool{width:42px;height:42px}
+    #handStatus{font-size:.8rem;padding:6px 11px}
+    .pill-btn{font-size:.82rem;padding:7px 11px}
+    #fsBtn .fs-label{display:none}
+    #fsBtn .fs-short{display:inline}
+    #hint{font-size:.92rem;top:calc(env(safe-area-inset-top,0px) + 58px)}
+    .start-card h1{font-size:1.65rem}
+  }
+  @media (orientation:landscape) and (max-height:700px){
+    #dock{padding:7px 10px;gap:4px 8px;border-radius:18px}
+    .swatch{width:36px;height:36px}
+    .tool{width:40px;height:40px}
+    #hint{top:calc(env(safe-area-inset-top,0px) + 56px)}
+    .start-card{width:min(600px,100%);padding:16px 24px 14px}
+    .start-card h1{font-size:1.5rem}
+    .start-card p{font-size:.98rem;margin:9px 0 2px}
+    .pinch-demo{display:none}
+    .btn-main{margin-top:11px;padding:12px 18px;font-size:1.05rem}
+    .btn-ghost{margin-top:8px;padding:10px 18px;font-size:.95rem}
+    .start-note{margin-top:9px;font-size:.8rem}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="fallbackBg"></div>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="drawCanvas"></canvas>
+  <canvas id="fxCanvas"></canvas>
+  <div id="flash"></div>
+
+  <div id="topBar">
+    <span id="handStatus"><span class="sdot"></span><span id="handStatusText">Cámara apagada</span></span>
+    <span class="spacer"></span>
+    <button class="pill-btn off" id="camBtn" type="button" aria-label="Activar o apagar la cámara">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    </button>
+    <button class="pill-btn" id="fsBtn" type="button" aria-label="Pantalla completa (horizontal)">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+      <span class="fs-label">Pantalla completa (horizontal)</span><span class="fs-short">Horizontal</span>
+    </button>
+  </div>
+
+  <div id="hint">Pellizca para dibujar</div>
+
+  <div id="dock" role="toolbar" aria-label="Herramientas de dibujo">
+    <div class="group" id="colorGroup"></div>
+    <div class="divider"></div>
+    <div class="group" id="sizeGroup"></div>
+    <div class="divider"></div>
+    <div class="group" id="modeGroup">
+      <button class="tool sel" type="button" data-mode="pen" aria-label="Pincel de luz" title="Pincel de luz">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      </button>
+      <button class="tool" type="button" data-mode="star" aria-label="Estrellas" title="Estrellas">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7L12 17.6l-6 3.3 1.3-6.7-5-4.7 6.8-.8z"/></svg>
+      </button>
+      <button class="tool" type="button" data-mode="heart" aria-label="Corazones" title="Corazones">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.9-10-9.3C.4 8.6 2.2 5 5.7 5c2 0 3.4 1.1 4.3 2.4h4C15 6.1 16.4 5 18.3 5c3.5 0 5.3 3.6 3.7 6.7C19.5 16.1 12 21 12 21z"/></svg>
+      </button>
+      <button class="tool" type="button" data-mode="eraser" aria-label="Borrador" title="Borrador">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3a2.4 2.4 0 0 1 0-3.4l9.6-9.6a2.4 2.4 0 0 1 3.4 0l5.6 5.6a2.4 2.4 0 0 1 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+      </button>
+    </div>
+    <div class="divider"></div>
+    <div class="group">
+      <button class="tool" id="undoBtn" type="button" aria-label="Deshacer el último trazo" title="Deshacer" disabled>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
+      <button class="tool" id="clearBtn" type="button" aria-label="Borrar todo el dibujo" title="Borrar todo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+      </button>
+      <button class="tool" id="saveBtn" type="button">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+        Guardar foto
+      </button>
+    </div>
+  </div>
+
+  <div id="startOverlay">
+    <div class="start-card">
+      <h1>Dibujar en el aire</h1>
+      <p>Tu cuarto es el lienzo. <b>Pellizca</b> con el pulgar y el índice y tu dedo
+         pinta trazos de luz que quedan flotando frente a la cámara. Suelta para detener el trazo.</p>
+      <div class="pinch-demo" aria-hidden="true">
+        <svg width="150" height="72" viewBox="0 0 150 72" fill="none">
+          <path d="M14 52 C 44 18, 78 60, 108 26" stroke="#ff2e88" stroke-width="6" stroke-linecap="round" opacity=".35"/>
+          <path d="M14 52 C 44 18, 78 60, 108 26" stroke="#ff2e88" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="112" cy="23" r="13" stroke="#22d3ee" stroke-width="2" stroke-dasharray="4 5"/>
+          <circle cx="106" cy="17" r="5.5" fill="#2fe07a"/>
+          <circle cx="118" cy="29" r="5.5" fill="#2fe07a"/>
+          <path d="M128 12l1.6 3.6 3.9.4-2.9 2.6.8 3.8-3.4-2-3.4 2 .8-3.8-2.9-2.6 3.9-.4z" fill="#ffd23f"/>
+        </svg>
+      </div>
+      <button class="btn-main" id="startCamBtn" type="button">Activar la cámara</button>
+      <button class="btn-ghost" id="startTouchBtn" type="button">Dibujar sin cámara</button>
+      <p class="start-note">El rastreo de la mano corre en tu teléfono: el video no sale de aquí.
+         Sin cámara también puedes dibujar con el dedo o el ratón.</p>
+    </div>
+  </div>
+
+  <div id="toast" role="status"></div>
+</div>
+
+<script>
+"use strict";
+function $(id){ return document.getElementById(id); }
+function dist(x1,y1,x2,y2){ var dx=x2-x1, dy=y2-y1; return Math.sqrt(dx*dx+dy*dy); }
+
+var stage=$("stage"), video=$("video"), drawCanvas=$("drawCanvas"), fxCanvas=$("fxCanvas");
+var dctx=drawCanvas.getContext("2d"), fx=fxCanvas.getContext("2d");
+var W=window.innerWidth, H=window.innerHeight, DPR=1;
+
+var COLORS=[
+  {name:"Rosa neón", hex:"#ff2e88"},
+  {name:"Cian",      hex:"#22d3ee"},
+  {name:"Dorado",    hex:"#ffd23f"},
+  {name:"Verde",     hex:"#2fe07a"},
+  {name:"Violeta",   hex:"#a855f7"},
+  {name:"Naranja",   hex:"#ff7a1a"},
+  {name:"Azul",      hex:"#3b82f6"},
+  {name:"Blanco",    hex:"#ffffff"}
+];
+var SIZES=[0.013,0.026,0.045];           // grosor como fracción del lado menor
+var brush={ color:COLORS[0].hex, sizeIdx:1, mode:"pen" };
+
+/* Trazos: puntos normalizados respecto al centro y al lado menor,
+   para que el dibujo conserve su forma al girar el teléfono. */
+var strokes=[];          // {color,width,mode,points:[{x,y}]}
+var current=null;        // trazo en curso
+var currentSrc=null;     // "hand" | "touch"
+var lastScreenPt=null;   // último punto en pantalla del trazo en curso
+var hasDrawn=false;
+
+function S(){ return Math.min(W,H); }
+function toNorm(px,py){ var s=S(); return { x:(px-W/2)/s, y:(py-H/2)/s }; }
+function toScreen(p){ var s=S(); return { x:W/2+p.x*s, y:H/2+p.y*s }; }
+
+/* ================= Dibujo de trazos ================= */
+function hexA(hex,a){
+  var n=parseInt(hex.slice(1),16);
+  return "rgba("+((n>>16)&255)+","+((n>>8)&255)+","+(n&255)+","+a+")";
+}
+function strokePath(ctx,pts){
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x,pts[0].y);
+  if(pts.length===1){ ctx.lineTo(pts[0].x+0.01,pts[0].y+0.01); }
+  else{
+    for(var i=1;i<pts.length-1;i++){
+      var mx=(pts[i].x+pts[i+1].x)/2, my=(pts[i].y+pts[i+1].y)/2;
+      ctx.quadraticCurveTo(pts[i].x,pts[i].y,mx,my);
+    }
+    ctx.lineTo(pts[pts.length-1].x,pts[pts.length-1].y);
+  }
+}
+function paintSegment(ctx,a,b,color,widthPx){
+  ctx.lineCap="round"; ctx.lineJoin="round";
+  var passes=[[2.7,0.15],[1.7,0.30],[1,0.95],[0.45,0.85]];
+  for(var i=0;i<passes.length;i++){
+    ctx.strokeStyle = i===3 ? "rgba(255,255,255,"+passes[i][1]+")" : hexA(color,passes[i][1]);
+    ctx.lineWidth = Math.max(widthPx*passes[i][0],0.6);
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x+0.01,b.y+0.01); ctx.stroke();
+  }
+}
+function paintStroke(ctx,st){
+  var pts=st.points.map(toScreen);
+  var widthPx=st.width*S();
+  ctx.lineCap="round"; ctx.lineJoin="round";
+  if(st.mode==="eraser"){
+    ctx.save();
+    ctx.globalCompositeOperation="destination-out";
+    ctx.strokeStyle="rgba(0,0,0,1)";
+    ctx.lineWidth=widthPx*2.3;
+    strokePath(ctx,pts); ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if(st.mode==="star"||st.mode==="heart"){
+    for(var i=0;i<pts.length;i++) paintStamp(ctx,pts[i].x,pts[i].y,st.mode,st.color,widthPx);
+    return;
+  }
+  var passes=[[2.7,0.15],[1.7,0.30],[1,0.95],[0.45,0.85]];
+  for(var p=0;p<passes.length;p++){
+    ctx.strokeStyle = p===3 ? "rgba(255,255,255,"+passes[p][1]+")" : hexA(st.color,passes[p][1]);
+    ctx.lineWidth = Math.max(widthPx*passes[p][0],0.6);
+    strokePath(ctx,pts); ctx.stroke();
+  }
+}
+function starPath(ctx,x,y,r){
+  ctx.beginPath();
+  for(var i=0;i<10;i++){
+    var ang=-Math.PI/2 + i*Math.PI/5;
+    var rad=(i%2===0)?r:r*0.46;
+    var px=x+Math.cos(ang)*rad, py=y+Math.sin(ang)*rad;
+    if(i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+  }
+  ctx.closePath();
+}
+function heartPath(ctx,x,y,r){
+  ctx.beginPath();
+  ctx.moveTo(x,y+r*0.85);
+  ctx.bezierCurveTo(x-r*1.25,y+r*0.05, x-r*0.72,y-r*0.95, x,y-r*0.32);
+  ctx.bezierCurveTo(x+r*0.72,y-r*0.95, x+r*1.25,y+r*0.05, x,y+r*0.85);
+  ctx.closePath();
+}
+function paintStamp(ctx,x,y,mode,color,widthPx){
+  var r=Math.max(widthPx*1.55,7);
+  var path = mode==="star" ? starPath : heartPath;
+  ctx.save();
+  ctx.shadowColor=color; ctx.shadowBlur=r*0.9;
+  ctx.fillStyle=hexA(color,0.92);
+  path(ctx,x,y,r); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.fillStyle="rgba(255,255,255,0.55)";
+  path(ctx,x,y,r*0.45); ctx.fill();
+  ctx.restore();
+}
+function renderAll(){
+  dctx.clearRect(0,0,W,H);
+  for(var i=0;i<strokes.length;i++) paintStroke(dctx,strokes[i]);
+  updateUndo();
+}
+function updateUndo(){ $("undoBtn").disabled = strokes.length===0 && !current; }
+
+/* ================= Trazo en curso ================= */
+function beginStroke(src,px,py){
+  if(current) endStroke();
+  current={ color:brush.color, width:SIZES[brush.sizeIdx], mode:brush.mode,
+            points:[toNorm(px,py)] };
+  currentSrc=src;
+  lastScreenPt={x:px,y:py};
+  strokes.push(current);
+  paintStrokePoint(px,py,true);
+  updateUndo();
+}
+function paintStrokePoint(px,py,isFirst){
+  var widthPx=current.width*S();
+  if(current.mode==="eraser"){
+    dctx.save();
+    dctx.globalCompositeOperation="destination-out";
+    dctx.strokeStyle="rgba(0,0,0,1)"; dctx.lineCap="round"; dctx.lineJoin="round";
+    dctx.lineWidth=widthPx*2.3;
+    dctx.beginPath();
+    dctx.moveTo(isFirst?px:lastScreenPt.x, isFirst?py:lastScreenPt.y);
+    dctx.lineTo(px+0.01,py+0.01); dctx.stroke();
+    dctx.restore();
+  }else if(current.mode==="star"||current.mode==="heart"){
+    paintStamp(dctx,px,py,current.mode,current.color,widthPx);
+  }else{
+    paintSegment(dctx, isFirst?{x:px,y:py}:lastScreenPt, {x:px,y:py}, current.color, widthPx);
+  }
+}
+function extendStroke(px,py){
+  if(!current) return;
+  var minD = (current.mode==="star"||current.mode==="heart")
+    ? Math.max(current.width*S()*3.1, 26) : 2.5;
+  if(dist(lastScreenPt.x,lastScreenPt.y,px,py) < minD) return;
+  paintStrokePoint(px,py,false);
+  current.points.push(toNorm(px,py));
+  lastScreenPt={x:px,y:py};
+  spawnSparkles(px,py);
+}
+function endStroke(){
+  if(!current) return;
+  current=null; currentSrc=null; lastScreenPt=null;
+  if(!hasDrawn){ hasDrawn=true; $("hint").classList.add("hide"); }
+  updateUndo();
+}
+
+/* ================= Chispas ================= */
+var sparkles=[];
+function spawnSparkles(x,y){
+  if(current && current.mode==="eraser") return;
+  for(var i=0;i<2;i++){
+    sparkles.push({ x:x+(Math.random()-0.5)*10, y:y+(Math.random()-0.5)*10,
+      vx:(Math.random()-0.5)*36, vy:-14-Math.random()*30,
+      life:0, ttl:420+Math.random()*380, r:1.2+Math.random()*2.2,
+      color:brush.color });
+  }
+  if(sparkles.length>260) sparkles.splice(0,sparkles.length-260);
+}
+function drawSparkles(dt){
+  fx.save();
+  fx.globalCompositeOperation="lighter";
+  for(var i=sparkles.length-1;i>=0;i--){
+    var p=sparkles[i];
+    p.life+=dt;
+    if(p.life>=p.ttl){ sparkles.splice(i,1); continue; }
+    p.x+=p.vx*dt/1000; p.y+=p.vy*dt/1000; p.vy-=26*dt/1000;
+    var a=1-p.life/p.ttl;
+    fx.fillStyle=hexA(p.color,a*0.9);
+    fx.shadowColor=p.color; fx.shadowBlur=8;
+    fx.beginPath(); fx.arc(p.x,p.y,p.r*a+0.4,0,Math.PI*2); fx.fill();
+  }
+  fx.restore();
+}
+
+/* ================= Cámara + MediaPipe Hands ================= */
+var camOn=false, camStream=null, started=false;
+var handsModel=null, handsReady=false, handsLoading=false, inferBusy=false;
+var lastInferAt=0, inferFails=0, landmarks=null, lastHandAt=0;
+var cursor={x:-999,y:-999,tx:-999,ty:-999,visible:false};
+var pinching=false;
+var PINCH_ON=0.34, PINCH_OFF=0.52;   // distancia pulgar-índice / tamaño de la mano (histéresis)
+var inferCanvas=document.createElement("canvas");
+var MP_VERSION="0.4.1675469240";
+
+var lastStatus="";
+function setStatus(text,cls){
+  var key=text+"|"+(cls||"");
+  if(key===lastStatus) return;
+  lastStatus=key;
+  $("handStatusText").textContent=text;
+  $("handStatus").className=cls||"";
+}
+var toastTimer=null;
+function toast(msg,ms){
+  var t=$("toast");
+  t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){ t.classList.remove("show"); }, ms||3000);
+}
+function updateHint(){
+  $("hint").textContent = (camOn && handsReady)
+    ? "Pellizca para dibujar" : "Dibuja con el dedo";
+}
+
+function loadHandsScript(){
+  return new Promise(function(resolve,reject){
+    if(window.Hands){ resolve(); return; }
+    var s=document.createElement("script");
+    var done=false;
+    var timer=setTimeout(function(){ if(!done){ done=true; reject(new Error("timeout")); } },12000);
+    s.src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@"+MP_VERSION+"/hands.js";
+    s.onload=function(){ if(!done){ done=true; clearTimeout(timer);
+      window.Hands?resolve():reject(new Error("sin Hands")); } };
+    s.onerror=function(){ if(!done){ done=true; clearTimeout(timer); reject(new Error("cdn")); } };
+    document.head.appendChild(s);
+  });
+}
+function initHands(){
+  if(handsModel||handsLoading) return;
+  handsLoading=true;
+  setStatus("Cargando rastreo de mano…","warn");
+  loadHandsScript().then(function(){
+    handsModel=new window.Hands({
+      locateFile:function(f){ return "https://cdn.jsdelivr.net/npm/@mediapipe/hands@"+MP_VERSION+"/"+f; }
+    });
+    handsModel.setOptions({ maxNumHands:1, modelComplexity:0,
+      minDetectionConfidence:0.6, minTrackingConfidence:0.5 });
+    handsModel.onResults(function(results){
+      if(results && results.multiHandLandmarks && results.multiHandLandmarks.length){
+        landmarks=results.multiHandLandmarks[0];
+        lastHandAt=performance.now();
+      }else{
+        landmarks=null;
+      }
+    });
+    var ready=function(){
+      handsReady=true; handsLoading=false; inferFails=0;
+      setStatus("Buscando tu mano…","warn"); updateHint();
+    };
+    if(handsModel.initialize) handsModel.initialize().then(ready).catch(ready);
+    else ready();
+  }).catch(function(){
+    handsLoading=false; handsReady=false;
+    setStatus("Sin rastreo: dibuja con el dedo","warn"); updateHint();
+    toast("No se pudo cargar el rastreo de mano. Puedes dibujar con el dedo.",3600);
+  });
+}
+function inferLoop(now){
+  if(!camOn||!handsReady||!handsModel||inferBusy||document.hidden) return;
+  if(now-lastInferAt<33) return;                 // ~30 inferencias/s como máximo
+  if(video.readyState<2||!video.videoWidth) return;
+  lastInferAt=now; inferBusy=true;
+  var vw=video.videoWidth, vh=video.videoHeight;
+  var iw=480, ih=Math.max(2,Math.round(480*vh/vw));  // fotograma reducido para inferir
+  if(inferCanvas.width!==iw||inferCanvas.height!==ih){
+    inferCanvas.width=iw; inferCanvas.height=ih;
+  }
+  inferCanvas.getContext("2d").drawImage(video,0,0,iw,ih);
+  handsModel.send({image:inferCanvas}).then(function(){
+    inferBusy=false; inferFails=0;
+  }).catch(function(){
+    inferBusy=false;
+    if(++inferFails>=6){
+      handsReady=false;
+      setStatus("Rastreo detenido: dibuja con el dedo","warn"); updateHint();
+    }
+  });
+}
+function startCamera(){
+  if(camOn) return Promise.resolve(true);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    setStatus("Cámara no disponible: dibuja con el dedo","warn");
+    toast("Este navegador no da acceso a la cámara. Dibuja con el dedo.",3600);
+    updateHint();
+    return Promise.resolve(false);
+  }
+  setStatus("Pidiendo permiso de cámara…","warn");
+  return navigator.mediaDevices.getUserMedia({
+    video:{ facingMode:{ideal:"environment"}, width:{ideal:1280}, height:{ideal:720} },
+    audio:false
+  }).then(function(stream){
+    camStream=stream; video.srcObject=stream; camOn=true;
+    video.classList.add("on"); $("camBtn").classList.remove("off");
+    setStatus("Buscando tu mano…","warn");
+    initHands(); updateHint();
+    return true;
+  }).catch(function(){
+    camOn=false;
+    setStatus("Sin cámara: dibuja con el dedo","warn"); updateHint();
+    toast("Cámara no disponible o permiso denegado. Puedes dibujar con el dedo.",3600);
+    return false;
+  });
+}
+function stopCamera(){
+  if(camStream){ camStream.getTracks().forEach(function(t){ t.stop(); }); camStream=null; }
+  video.srcObject=null; camOn=false; landmarks=null; pinching=false;
+  video.classList.remove("on"); $("camBtn").classList.add("off");
+  if(current && currentSrc==="hand") endStroke();
+  setStatus("Cámara apagada",""); updateHint();
+}
+
+/* Landmark normalizado -> pantalla, con recorte "cover" y SIN espejo:
+   la cámara trasera se muestra natural, mano a la derecha = cursor a la derecha. */
+function lmToScreen(lm){
+  var vw=video.videoWidth||1280, vh=video.videoHeight||720;
+  var scale=Math.max(W/vw,H/vh);
+  var dw=vw*scale, dh=vh*scale;
+  return { x:(W-dw)/2+lm.x*dw, y:(H-dh)/2+lm.y*dh };
+}
+var FINGERTIPS=[4,8,12,16,20];
+function processHand(now){
+  var handFresh=landmarks && (now-lastHandAt<350);
+  if(camOn && handsReady){
+    if(handFresh) setStatus(pinching?"¡Dibujando! Suelta para detener":"Mano detectada: pellizca para dibujar","ok");
+    else setStatus("Buscando tu mano…","warn");
+  }
+  if(!handFresh){
+    cursor.visible=false;
+    if(current && currentSrc==="hand" && now-lastHandAt>800){
+      pinching=false; endStroke();
+    }
+    return;
+  }
+  var thumb=lmToScreen(landmarks[4]), index=lmToScreen(landmarks[8]);
+  var wrist=lmToScreen(landmarks[0]), midMcp=lmToScreen(landmarks[9]);
+  var handSize=Math.max(dist(wrist.x,wrist.y,midMcp.x,midMcp.y),1);
+  var ratio=dist(thumb.x,thumb.y,index.x,index.y)/handSize;
+  cursor.tx=(thumb.x+index.x)/2;
+  cursor.ty=(thumb.y+index.y)/2;
+  if(!cursor.visible){ cursor.x=cursor.tx; cursor.y=cursor.ty; }
+  cursor.visible=true;
+
+  var wasPinching=pinching;
+  if(!pinching && ratio<PINCH_ON) pinching=true;
+  else if(pinching && ratio>PINCH_OFF) pinching=false;
+
+  if(started && pinching && !wasPinching && !current){
+    beginStroke("hand",cursor.x,cursor.y);
+  }else if(current && currentSrc==="hand"){
+    if(pinching) extendStroke(cursor.x,cursor.y);
+    else endStroke();
+  }
+}
+function drawHandOverlay(){
+  if(!cursor.visible||!landmarks) return;
+  var pts=landmarks.map(lmToScreen);
+  /* línea pulgar-índice: se cierra al pellizcar */
+  fx.strokeStyle=pinching?"rgba(47,224,122,.85)":"rgba(140,220,255,.45)";
+  fx.lineWidth=2.5; fx.lineCap="round";
+  fx.beginPath(); fx.moveTo(pts[4].x,pts[4].y); fx.lineTo(pts[8].x,pts[8].y); fx.stroke();
+  FINGERTIPS.forEach(function(i){
+    var main=(i===4||i===8);
+    fx.fillStyle=main?"#2fe07a":"rgba(190,235,255,.85)";
+    fx.shadowColor="#2fe07a"; fx.shadowBlur=main?12:4;
+    fx.beginPath(); fx.arc(pts[i].x,pts[i].y,main?6:4,0,Math.PI*2); fx.fill();
+  });
+  fx.shadowBlur=0;
+  drawBrushRing(cursor.x,cursor.y,pinching);
+}
+function drawBrushRing(x,y,active){
+  var widthPx=SIZES[brush.sizeIdx]*S();
+  var r=Math.max(widthPx*(brush.mode==="eraser"?1.15:0.5),9)+(active?2:7);
+  var col=brush.mode==="eraser"?"#ffffff":brush.color;
+  fx.save();
+  fx.strokeStyle=col; fx.lineWidth=3;
+  fx.shadowColor=col; fx.shadowBlur=16;
+  if(brush.mode==="eraser") fx.setLineDash([6,5]);
+  fx.beginPath(); fx.arc(x,y,r,0,Math.PI*2); fx.stroke();
+  fx.setLineDash([]);
+  fx.fillStyle=hexA(col,active?0.35:0.14);
+  fx.beginPath(); fx.arc(x,y,r,0,Math.PI*2); fx.fill();
+  fx.restore();
+}
+
+/* ================= Entrada táctil / ratón ================= */
+var touchPointer=null, touchPt=null;
+stage.addEventListener("pointerdown",function(e){
+  if(!started) return;
+  if(e.target!==stage && e.target.id!=="fallbackBg" && e.target!==video) return;
+  if(touchPointer!==null) return;
+  touchPointer=e.pointerId;
+  touchPt={x:e.clientX,y:e.clientY};
+  if(!current) beginStroke("touch",e.clientX,e.clientY);
+  e.preventDefault();
+});
+stage.addEventListener("pointermove",function(e){
+  if(e.pointerId!==touchPointer) return;
+  touchPt={x:e.clientX,y:e.clientY};
+  if(current && currentSrc==="touch") extendStroke(e.clientX,e.clientY);
+});
+function pointerEnd(e){
+  if(e.pointerId!==touchPointer) return;
+  touchPointer=null; touchPt=null;
+  if(current && currentSrc==="touch") endStroke();
+}
+stage.addEventListener("pointerup",pointerEnd);
+stage.addEventListener("pointercancel",pointerEnd);
+stage.addEventListener("contextmenu",function(e){ e.preventDefault(); });
+
+/* ================= Herramientas ================= */
+var colorGroup=$("colorGroup");
+COLORS.forEach(function(c,i){
+  var b=document.createElement("button");
+  b.type="button"; b.className="swatch"+(i===0?" sel":"");
+  b.style.setProperty("--c",c.hex);
+  b.setAttribute("aria-label","Color "+c.name);
+  b.title=c.name;
+  b.addEventListener("click",function(){
+    brush.color=c.hex;
+    if(brush.mode==="eraser") setMode("pen");
+    colorGroup.querySelectorAll(".swatch").forEach(function(el){ el.classList.remove("sel"); });
+    b.classList.add("sel");
+  });
+  colorGroup.appendChild(b);
+});
+var sizeGroup=$("sizeGroup");
+[7,13,21].forEach(function(d,i){
+  var b=document.createElement("button");
+  b.type="button"; b.className="tool"+(i===1?" sel":"");
+  b.setAttribute("aria-label","Grosor "+["fino","medio","grueso"][i]);
+  b.title="Grosor "+["fino","medio","grueso"][i];
+  var dot=document.createElement("span");
+  dot.className="size-dot"; dot.style.width=d+"px"; dot.style.height=d+"px";
+  b.appendChild(dot);
+  b.addEventListener("click",function(){
+    brush.sizeIdx=i;
+    sizeGroup.querySelectorAll(".tool").forEach(function(el){ el.classList.remove("sel"); });
+    b.classList.add("sel");
+  });
+  sizeGroup.appendChild(b);
+});
+function setMode(mode){
+  brush.mode=mode;
+  $("modeGroup").querySelectorAll(".tool").forEach(function(el){
+    el.classList.toggle("sel",el.getAttribute("data-mode")===mode);
+  });
+}
+$("modeGroup").querySelectorAll(".tool").forEach(function(el){
+  el.addEventListener("click",function(){ setMode(el.getAttribute("data-mode")); });
+});
+$("undoBtn").addEventListener("click",function(){
+  if(current) endStroke();
+  if(!strokes.length) return;
+  strokes.pop();
+  renderAll();
+});
+var clearArmTimer=null;
+$("clearBtn").addEventListener("click",function(){
+  var b=$("clearBtn");
+  if(!b.classList.contains("confirm")){
+    if(!strokes.length){ toast("Todavía no hay nada que borrar.",2200); return; }
+    b.classList.add("confirm");
+    b.textContent="¿Borrar todo?";
+    clearArmTimer=setTimeout(function(){ disarmClear(); },2600);
+    return;
+  }
+  clearTimeout(clearArmTimer);
+  disarmClear();
+  if(current){ current=null; currentSrc=null; }
+  strokes=[];
+  renderAll();
+  toast("Lienzo limpio. A dibujar otra vez.",2400);
+});
+function disarmClear(){
+  var b=$("clearBtn");
+  b.classList.remove("confirm");
+  b.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+}
+
+/* ================= Guardar foto ================= */
+$("saveBtn").addEventListener("click",function(){
+  var out=document.createElement("canvas");
+  var scaleOut=Math.min(DPR,2);
+  out.width=Math.round(W*scaleOut); out.height=Math.round(H*scaleOut);
+  var octx=out.getContext("2d");
+  if(camOn && video.videoWidth){
+    /* mismo recorte "cover" que se ve en pantalla, sin espejo */
+    var vw=video.videoWidth, vh=video.videoHeight;
+    var sc=Math.max(W/vw,H/vh);
+    var sw=W/sc, sh=H/sc, sx=(vw-sw)/2, sy=(vh-sh)/2;
+    octx.drawImage(video,sx,sy,sw,sh,0,0,out.width,out.height);
+  }else{
+    var g=octx.createLinearGradient(0,0,out.width,out.height);
+    g.addColorStop(0,"#0a1030"); g.addColorStop(0.5,"#141b42"); g.addColorStop(1,"#2a1245");
+    octx.fillStyle=g; octx.fillRect(0,0,out.width,out.height);
+    var blobs=[[0.2,0.25,"rgba(255,46,136,.40)"],[0.82,0.2,"rgba(34,211,238,.38)"],[0.55,0.88,"rgba(168,85,247,.40)"]];
+    blobs.forEach(function(bl){
+      var rg=octx.createRadialGradient(bl[0]*out.width,bl[1]*out.height,0,
+        bl[0]*out.width,bl[1]*out.height,Math.max(out.width,out.height)*0.55);
+      rg.addColorStop(0,bl[2]); rg.addColorStop(1,"rgba(0,0,0,0)");
+      octx.fillStyle=rg; octx.fillRect(0,0,out.width,out.height);
+    });
+  }
+  octx.drawImage(drawCanvas,0,0,out.width,out.height);
+  var flash=$("flash");
+  flash.classList.add("go");
+  setTimeout(function(){ flash.classList.remove("go"); },90);
+  out.toBlob(function(blob){
+    if(!blob){ toast("No se pudo crear la foto.",2800); return; }
+    var url=URL.createObjectURL(blob);
+    var a=document.createElement("a");
+    a.href=url; a.download="dibujo-en-el-aire.png";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); },4000);
+    toast("Foto guardada. Revisa tus descargas.",3000);
+  },"image/png");
+});
+
+/* ================= Inicio / cámara / pantalla completa ================= */
+function begin(withCamera){
+  started=true;
+  $("startOverlay").classList.add("hide");
+  if(withCamera) startCamera();
+  else { setStatus("Sin cámara: dibuja con el dedo","warn"); updateHint(); }
+}
+$("startCamBtn").addEventListener("click",function(){ begin(true); });
+$("startTouchBtn").addEventListener("click",function(){ begin(false); });
+$("camBtn").addEventListener("click",function(){
+  if(!started) return;
+  if(camOn) stopCamera(); else startCamera();
+});
+$("fsBtn").addEventListener("click",function(){
+  var el=document.documentElement;
+  var req=el.requestFullscreen||el.webkitRequestFullscreen;
+  function lockLandscape(){
+    if(screen.orientation && screen.orientation.lock){
+      screen.orientation.lock("landscape").catch(function(){});
+    }
+  }
+  if(document.fullscreenElement){
+    if(document.exitFullscreen) document.exitFullscreen();
+    return;
+  }
+  if(req){
+    var p=req.call(el);
+    if(p && p.then) p.then(lockLandscape).catch(function(){ lockLandscape(); });
+    else lockLandscape();
+  }else{
+    lockLandscape();
+    toast("Gira tu teléfono para dibujar en horizontal.",2800);
+  }
+});
+
+/* ================= Bucle principal ================= */
+function resize(){
+  W=window.innerWidth; H=window.innerHeight;
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  [drawCanvas,fxCanvas].forEach(function(cv){
+    cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR);
+  });
+  dctx.setTransform(DPR,0,0,DPR,0,0);
+  fx.setTransform(DPR,0,0,DPR,0,0);
+  renderAll();
+}
+window.addEventListener("resize",resize);
+window.addEventListener("orientationchange",function(){
+  setTimeout(resize,60); setTimeout(resize,320);
+});
+
+var lastFrame=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=Math.min(now-lastFrame,80); lastFrame=now;
+  inferLoop(now);
+  if(cursor.visible){
+    cursor.x+=(cursor.tx-cursor.x)*0.5;
+    cursor.y+=(cursor.ty-cursor.y)*0.5;
+  }
+  processHand(now);
+  fx.clearRect(0,0,W,H);
+  drawSparkles(dt);
+  drawHandOverlay();
+  if(touchPt && current && currentSrc==="touch") drawBrushRing(touchPt.x,touchPt.y,true);
+}
+resize();
+updateHint();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
